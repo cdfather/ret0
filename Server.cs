@@ -7,9 +7,42 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+
+static class Rotator {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    struct DEVMODE {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string name;
+        public short spec, driver, size, extra;
+        public int fields, x, y, orientation, fixedOutput;
+        public short color, duplex, yres, tt, collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string form;
+        public short logPixels;
+        public int bits, width, height, flags, frequency, icm, intent, media, dither, r1, r2, panW, panH;
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
+    [DllImport("user32.dll")]
+    static extern int ChangeDisplaySettingsEx(string device, ref DEVMODE dm, IntPtr wnd, int flags, IntPtr param);
+
+    public static void Set(Screen screen, bool portrait) {
+        if (screen.Primary) return;
+        DEVMODE dm = new DEVMODE();
+        dm.size = (short)Marshal.SizeOf(typeof(DEVMODE));
+        if (!EnumDisplaySettings(screen.DeviceName, -1, ref dm)) return;
+        if ((dm.height > dm.width) == portrait) return;
+        int w = dm.width;
+        dm.width = dm.height;
+        dm.height = w;
+        dm.orientation = portrait ? 1 : 0;
+        dm.fields = 0x80 | 0x80000 | 0x100000;
+        ChangeDisplaySettingsEx(screen.DeviceName, ref dm, IntPtr.Zero, 1, IntPtr.Zero);
+    }
+}
 
 class Toggle : CheckBox {
     public Toggle() {
@@ -34,7 +67,7 @@ class Toggle : CheckBox {
 }
 
 class Ret0 : Form {
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     static extern bool SetProcessDPIAware();
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -287,6 +320,12 @@ class Ret0 : Form {
         Write("Durduruldu");
     }
 
+    static Screen Target() {
+        Screen screen = Screen.PrimaryScreen;
+        foreach (Screen s in Screen.AllScreens) if (!s.Primary) screen = s;
+        return screen;
+    }
+
     void Serve(TcpListener l, int id) {
         while (id == session) {
             try {
@@ -294,7 +333,7 @@ class Ret0 : Form {
                     client = c;
                     c.NoDelay = true;
                     NetworkStream net = c.GetStream();
-                    int waiting = 0;
+                    int waiting = 0, last = 0;
                     while (id == session) {
                         byte[] data = Frame();
                         byte[] len = BitConverter.GetBytes(data.Length);
@@ -302,8 +341,14 @@ class Ret0 : Form {
                         net.Write(len, 0, 4);
                         net.Write(data, 0, data.Length);
                         if (++waiting >= 2) {
-                            if (net.ReadByte() == -1) break;
+                            int side = net.ReadByte();
+                            if (side == -1) break;
                             waiting--;
+                            if (side != last) {
+                                last = side;
+                                Rotator.Set(Target(), side == 2);
+                                Thread.Sleep(500);
+                            }
                         }
                     }
                 }
@@ -312,9 +357,7 @@ class Ret0 : Form {
     }
 
     byte[] Frame() {
-        Screen screen = Screen.PrimaryScreen;
-        foreach (Screen s in Screen.AllScreens) if (!s.Primary) screen = s;
-        Rectangle r = screen.Bounds;
+        Rectangle r = Target().Bounds;
         double scale = Math.Min(1.0, 1280.0 / Math.Max(r.Width, r.Height));
         int w = (int)(r.Width * scale), h = (int)(r.Height * scale);
         using (Bitmap full = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb))
@@ -367,3 +410,4 @@ class Ret0 : Form {
         }
     }
 }
+
