@@ -46,11 +46,13 @@ class Ret0 : Form {
     Panel home, devices, settings;
     ListBox list = new ListBox();
     Button toggle = new Button();
+    NotifyIcon tray = new NotifyIcon();
     TcpListener server;
     TcpClient client;
     object gate = new object();
     volatile int session;
     bool running;
+    bool quitting;
     volatile bool showCursor;
 
     Ret0() {
@@ -101,9 +103,32 @@ class Ret0 : Form {
             Registry.SetValue(@"HKEY_CURRENT_USER\" + AppKey, "cursor", on ? 1 : 0);
         });
 
+        tray.Icon = SystemIcons.Application;
+        tray.Text = "ret0";
+        tray.Visible = true;
+        tray.DoubleClick += delegate { Restore(); };
+        ContextMenuStrip menu = new ContextMenuStrip();
+        menu.Items.Add("Aç", null, delegate { Restore(); });
+        menu.Items.Add("Çıkış", null, delegate { quitting = true; Close(); });
+        tray.ContextMenuStrip = menu;
+
         Display(home);
         Shown += delegate { StartServer(); };
-        FormClosing += delegate { StopServer(); };
+        FormClosing += delegate(object s, FormClosingEventArgs e) {
+            if (e.CloseReason == CloseReason.UserClosing && !quitting) {
+                e.Cancel = true;
+                Hide();
+                return;
+            }
+            StopServer();
+            tray.Visible = false;
+        };
+    }
+
+    void Restore() {
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
     }
 
     Rectangle R(int x, int y, int w, int h) {
@@ -290,7 +315,8 @@ class Ret0 : Form {
         Screen screen = Screen.PrimaryScreen;
         foreach (Screen s in Screen.AllScreens) if (!s.Primary) screen = s;
         Rectangle r = screen.Bounds;
-        int w = Math.Min(1280, r.Width), h = r.Height * w / r.Width;
+        double scale = Math.Min(1.0, 1280.0 / Math.Max(r.Width, r.Height));
+        int w = (int)(r.Width * scale), h = (int)(r.Height * scale);
         using (Bitmap full = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb))
         using (Bitmap small = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
         using (MemoryStream ms = new MemoryStream()) {
@@ -324,13 +350,20 @@ class Ret0 : Form {
         i.UseShellExecute = false;
         i.CreateNoWindow = true;
         Process.Start(i);
+        quitting = true;
         Close();
     }
 
     [STAThread]
     static void Main() {
-        SetProcessDPIAware();
-        Application.Run(new Ret0());
+        bool first;
+        using (Mutex m = new Mutex(true, "ret0-tek", out first)) {
+            if (!first) {
+                MessageBox.Show("ret0 zaten çalışıyor. Saatin yanındaki simgeye bakın.", "ret0");
+                return;
+            }
+            SetProcessDPIAware();
+            Application.Run(new Ret0());
+        }
     }
 }
-
