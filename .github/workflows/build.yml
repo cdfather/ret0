@@ -15,7 +15,7 @@ jobs:
           Invoke-WebRequest https://dl.google.com/android/repository/platform-tools-latest-windows.zip -OutFile pt.zip
           Expand-Archive pt.zip .
           $adb = "adb.exe","AdbWinApi.dll","AdbWinUsbApi.dll","libwinpthread-1.dll" | Where-Object { Test-Path "platform-tools\$_" } | ForEach-Object { "/resource:platform-tools\$_,$_" }
-          & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /codepage:65001 /target:winexe /out:ret0.exe /r:System.Drawing.dll /r:System.Windows.Forms.dll /resource:kaldir.png /resource:cihazlar.png /resource:ayarlar.png $adb Server.cs
+          & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /codepage:65001 /target:winexe /out:ret0.exe /win32manifest:app.manifest /r:System.Drawing.dll /r:System.Windows.Forms.dll /resource:kaldir.png /resource:cihazlar.png /resource:ayarlar.png $adb Server.cs
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Yayinla
         env:
