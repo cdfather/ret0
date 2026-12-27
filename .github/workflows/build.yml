@@ -1,0 +1,18 @@
+name: build
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derle
+        shell: cmd
+        run: C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /codepage:65001 /target:winexe /out:ret0.exe /r:System.Drawing.dll /r:System.Windows.Forms.dll /resource:kaldir.png /resource:cihazlar.png /resource:ayarlar.png Server.cs
+      - name: Yayinla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create v${{ github.run_number }} ret0.exe --title ret0 --notes ret0
