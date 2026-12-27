@@ -48,7 +48,9 @@ class Ret0 : Form {
     Button toggle = new Button();
     TcpListener server;
     TcpClient client;
-    volatile bool running;
+    object gate = new object();
+    volatile int session;
+    bool running;
     volatile bool showCursor;
 
     Ret0() {
@@ -84,6 +86,7 @@ class Ret0 : Form {
         toggle.Text = "Başlat";
         toggle.Click += delegate { if (running) StopServer(); else StartServer(); };
         list.IntegralHeight = false;
+        list.HorizontalScrollbar = true;
         list.Bounds = R(20, 170, 320, 410);
         list.BorderStyle = BorderStyle.FixedSingle;
         list.BackColor = back;
@@ -176,35 +179,41 @@ class Ret0 : Form {
         Assembly a = Assembly.GetExecutingAssembly();
         foreach (string name in a.GetManifestResourceNames()) {
             if (name.EndsWith(".png")) continue;
-            try {
-                using (Stream s = a.GetManifestResourceStream(name))
-                using (FileStream o = File.Create(Path.Combine(Dir, name))) s.CopyTo(o);
-            } catch (IOException) { }
+            string path = Path.Combine(Dir, name);
+            using (Stream s = a.GetManifestResourceStream(name)) {
+                if (File.Exists(path) && new FileInfo(path).Length == s.Length) continue;
+                using (FileStream o = File.Create(path)) s.CopyTo(o);
+            }
         }
     }
 
-    static string Adb(string args) {
+    static string Adb(string args, bool read) {
         ProcessStartInfo i = new ProcessStartInfo(Path.Combine(Dir, "adb.exe"), args);
         i.UseShellExecute = false;
         i.CreateNoWindow = true;
-        i.RedirectStandardOutput = true;
+        i.RedirectStandardOutput = read;
         using (Process p = Process.Start(i)) {
-            string output = p.StandardOutput.ReadToEnd();
-            p.WaitForExit();
+            string output = read ? p.StandardOutput.ReadToEnd() : "";
+            p.WaitForExit(10000);
             return output;
         }
     }
 
-    void Usb() {
+    void Usb(int id) {
         string last = "";
-        while (running) {
+        while (id == session) {
             try {
-                string d = Adb("devices");
-                string state = d.Contains("\tunauthorized") ? "Telefonda USB izni verin"
-                    : d.Contains("\tdevice") ? "Telefon USB ile bağlı"
-                    : "Telefon bulunamadı";
-                if (d.Contains("\tdevice")) Adb("reverse tcp:5000 tcp:5000");
-                if (state != last) Write(last = state);
+                lock (gate) {
+                    if (id != session) return;
+                    Adb("start-server", false);
+                    string d = Adb("devices", true);
+                    bool ok = d.Contains("\tdevice");
+                    if (ok) Adb("reverse tcp:5000 tcp:5000", false);
+                    string state = ok ? "Telefon USB ile bağlı"
+                        : d.Contains("\tunauthorized") ? "Telefonda USB izni verin"
+                        : "Telefon bulunamadı";
+                    if (state != last) Write(last = state);
+                }
             } catch (Exception e) { Write("ADB hatası: " + e.Message); }
             Thread.Sleep(2000);
         }
@@ -230,9 +239,11 @@ class Ret0 : Form {
         }
         running = true;
         toggle.Text = "Durdur";
+        if (Screen.AllScreens.Length < 2) Write("İkinci ekran yok, ana ekran yansıtılıyor");
+        int id = ++session;
         TcpListener l = server;
-        Thread a = new Thread(Usb);
-        Thread b = new Thread(delegate() { Serve(l); });
+        Thread a = new Thread(delegate() { Usb(id); });
+        Thread b = new Thread(delegate() { Serve(l, id); });
         a.IsBackground = b.IsBackground = true;
         a.Start();
         b.Start();
@@ -241,21 +252,25 @@ class Ret0 : Form {
     void StopServer() {
         if (!running) return;
         running = false;
+        session++;
         server.Stop();
         if (client != null) client.Close();
+        lock (gate) {
+            try { Adb("kill-server", false); } catch (Exception) { }
+        }
         toggle.Text = "Başlat";
         Write("Durduruldu");
     }
 
-    void Serve(TcpListener l) {
-        while (running) {
+    void Serve(TcpListener l, int id) {
+        while (id == session) {
             try {
                 using (TcpClient c = l.AcceptTcpClient()) {
                     client = c;
                     c.NoDelay = true;
                     NetworkStream net = c.GetStream();
                     int waiting = 0;
-                    while (running) {
+                    while (id == session) {
                         byte[] data = Frame();
                         byte[] len = BitConverter.GetBytes(data.Length);
                         Array.Reverse(len);
@@ -267,7 +282,7 @@ class Ret0 : Form {
                         }
                     }
                 }
-            } catch (Exception) { }
+            } catch (Exception) { Thread.Sleep(200); }
         }
     }
 
@@ -304,7 +319,6 @@ class Ret0 : Form {
         StopServer();
         SetAutoRun(false);
         Registry.CurrentUser.DeleteSubKeyTree(AppKey, false);
-        try { Adb("kill-server"); } catch (Exception) { }
         ProcessStartInfo i = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 3 >nul & del \""
             + Application.ExecutablePath + "\" & rmdir /s /q \"" + Dir + "\"");
         i.UseShellExecute = false;
@@ -319,3 +333,4 @@ class Ret0 : Form {
         Application.Run(new Ret0());
     }
 }
+
